@@ -135,14 +135,14 @@ pub fn set_affinity(pid: u32, mask: usize) -> bool { with_rights(pid, 0x0200, |h
 
 pub fn write_dump(pid: u32, name: &str) -> Result<String, String> {
     unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid).map_err(|_| "Не удалось открыть процесс (нужен админ?)")?;
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid).map_err(|_| "Не удалось открыть процесс (нужен админ?)".to_string())?;
         let path = std::env::temp_dir().join(format!("{}_{}.dmp", name.trim_end_matches(".exe"), pid));
         let ph = wide(&path.to_string_lossy());
         let f = CreateFileW(PCWSTR(ph.as_ptr()), 0x40000000, FILE_SHARE_MODE(0), None, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, None)
-            .map_err(|_| "Не удалось создать файл")?;
+            .map_err(|_| "Не удалось создать файл".to_string())?;
         let r = MiniDumpWriteDump(h, pid, f, MiniDumpNormal, None, None, None);
         let _ = CloseHandle(f); let _ = CloseHandle(h);
-        r.map(|_| path.to_string_lossy().to_string()).map_err(|_| "MiniDumpWriteDump: отказано в доступе")
+        r.map(|_| path.to_string_lossy().to_string()).map_err(|_| "MiniDumpWriteDump: отказано в доступе".to_string())
     }
 }
 
@@ -229,7 +229,7 @@ impl NetState {
             let dt = now.duration_since(self.prev_t).as_secs_f64().max(0.001);
             let (mut s, mut r) = (0u64, 0u64);
             for row in rows {
-                if row.OperStatus.0 != 1 || row.InterfaceType == 24 { continue; } // up, не loopback
+                if row.OperStatus.0 != 1 || row.Type == 24 { continue; } // up, не loopback
                 ins += row.InOctets; outs += row.OutOctets;
                 if let Some((pi, po)) = self.prev.get(&row.InterfaceLuid.Value) {
                     r += row.InOctets.saturating_sub(*pi); s += row.OutOctets.saturating_sub(*po);
