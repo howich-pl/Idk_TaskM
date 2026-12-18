@@ -309,7 +309,7 @@ impl TaskApp {
                             for _ in 0..8 { row.col(|_| {}); }
                         }
                         Row::Proc(i) => {
-                            let p = &procs[i];
+                            let p = &procs[*i];
                             let is_sel = sel.contains(&p.pid);
                             let bg = if is_sel { Some(pal.sel) }
                                 else if highlight && p.spike { Some(pal.bad.gamma_multiply(0.28)) }
