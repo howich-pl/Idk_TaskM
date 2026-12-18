@@ -89,7 +89,7 @@ impl ProcCache {
                 let mut cr: FILETIME = std::mem::zeroed(); let mut ex = cr; let mut k = cr; let mut u = cr;
                 if GetProcessTimes(h, &mut cr, &mut ex, &mut k, &mut u).is_err() { let _ = CloseHandle(h); return None; }
                 let mut buf = [0u16; 1024]; let mut len = buf.len() as u32;
-                let path = if QueryFullProcessImageNameW(h, 0, PWSTR(buf.as_mut_ptr()), &mut len).is_ok() { String::from_utf16_lossy(&buf[..len as usize]) } else { String::new() };
+                let path = if QueryFullProcessImageNameW(h, windows::Win32::System::Threading::PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut len).is_ok() { String::from_utf16_lossy(&buf[..len as usize]) } else { String::new() };
                 self.map.insert(pid, Cached { creation: ft(cr), h, path, prev_cpu: ft(k) + ft(u), prev_io: 0, prev_t: now });
             }
             let c = self.map.get_mut(&pid)?;
@@ -135,11 +135,11 @@ pub fn set_affinity(pid: u32, mask: usize) -> bool { with_rights(pid, 0x0200, |h
 
 pub fn write_dump(pid: u32, name: &str) -> Result<String, String> {
     unsafe {
-        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid).map_err(|_| "Не удалось открыть процесс (нужен админ?)")?;
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, false, pid).map_err(|e| format!("Не удалось открыть процесс (нужен админ?): {e}"))?;
         let path = std::env::temp_dir().join(format!("{}_{}.dmp", name.trim_end_matches(".exe"), pid));
         let ph = wide(&path.to_string_lossy());
         let f = CreateFileW(PCWSTR(ph.as_ptr()), 0x40000000, FILE_SHARE_MODE(0), None, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, None)
-            .map_err(|_| "Не удалось создать файл")?;
+            .map_err(|e| format!("Не удалось создать файл: {e}"))?;
         let r = MiniDumpWriteDump(h, pid, f, MiniDumpNormal, None, None, None);
         let _ = CloseHandle(f); let _ = CloseHandle(h);
         r.map(|_| path.to_string_lossy().to_string()).map_err(|_| "MiniDumpWriteDump: отказано в доступе".to_string())
@@ -205,7 +205,7 @@ pub fn cpu_mhz() -> u32 {
     unsafe {
         let mut h = HKEY::default();
         if RegOpenKeyExW(HKEY_LOCAL_MACHINE, w!("HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0"), 0, KEY_READ, &mut h) == windows::Win32::Foundation::ERROR_SUCCESS {
-            let (mut v, mut ty, mut len) = (0u32, 0u32, 4u32);
+            let (mut v, mut ty, mut len) = (0u32, windows::Win32::System::Registry::REG_VALUE_TYPE(0), 4u32);
             let name = wide("~MHz");
             RegQueryValueExW(h, PCWSTR(name.as_ptr()), None, Some(&mut ty), Some(&mut v as *mut u32 as *mut u8), Some(&mut len));
             let _ = RegCloseKey(h); v
@@ -375,7 +375,7 @@ pub fn startup_list() -> Vec<StartupItem> {
             let mut i = 0u32;
             loop {
                 let mut name = [0u16; 512]; let mut nl = name.len() as u32;
-                let mut data = [0u8; 4096]; let mut dl = data.len() as u32; let mut ty = 0u32;
+                let mut data = [0u8; 4096]; let mut dl = data.len() as u32; let mut ty = windows::Win32::System::Registry::REG_VALUE_TYPE(0);
                 if RegEnumValueW(h, i, PWSTR(name.as_mut_ptr()), &mut nl, None, Some(&mut ty), Some(data.as_mut_ptr()), Some(&mut dl)) != windows::Win32::Foundation::ERROR_SUCCESS { break; }
                 i += 1;
                 if ty != 1 && ty != 2 { continue; }

@@ -111,7 +111,7 @@ impl HwInfo {
         unsafe {
             let name = wide("Global\\HWiNFO_SENS_SM2");
             let h = OpenFileMappingW(0x0004, BOOL(0), PCWSTR(name.as_ptr()));
-            if h.is_null() { return None; }
+            if h.0.is_null() { return None; }
             let p = MapViewOfFile(h, 0x0004, 0, 0, 0) as *mut u8;
             if p.is_null() { let _ = CloseHandle(h); return None; }
             let hdr = &*(p as *const HwHeader);

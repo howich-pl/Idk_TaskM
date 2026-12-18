@@ -16,7 +16,7 @@ impl Job {
         unsafe {
             let h = CreateJobObjectW(None, windows::core::PCWSTR::null()).ok()?;
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            info.BasicLimitInformation.LimitFlags = 0x2000; // KILL_ON_JOB_CLOSE
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT(0x2000); // KILL_ON_JOB_CLOSE
             SetInformationJobObject(h, JobObjectExtendedLimitInformation, &info as *const _ as *const _, std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32).ok()?;
             Some(Self(h))
         }
@@ -110,7 +110,7 @@ impl FpsMonitor {
     }
     /// Авто-attach к foreground-процессу (с дебаунсом 2 с).
     pub fn auto_tick(&mut self, enabled: bool, fg_name: &str, self_pid: u32, fg_pid: u32) {
-        if let Some(m) = &self.manual { if self.target != *m { self.start(m); } return; }
+        if let Some(m) = self.manual.clone() { if self.target != m { self.start(&m); } return; }
         if !enabled || fg_pid == self_pid || fg_name.is_empty() { return; }
         if fg_name == self.target { self.candidate.clear(); return; }
         if fg_name != self.candidate { self.candidate = fg_name.into(); self.candidate_since = Instant::now(); return; }

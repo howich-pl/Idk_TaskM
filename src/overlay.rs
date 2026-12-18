@@ -5,7 +5,7 @@ pub fn show(app: &mut TaskApp, ctx: &egui::Context) {
     let st = app.settings(); let pal = app.pal; let s = app.snap.clone();
     let id = egui::ViewportId::from_hash_of("rtm_overlay");
     let builder = egui::ViewportBuilder::default()
-        .with_title("RTM Overlay").with_decorations(false).with_always_on_top(true)
+        .with_title("RTM Overlay").with_decorations(false).with_always_on_top()
         .with_resizable(false).with_inner_size([228.0, 148.0])
         .with_transparent(true).with_mouse_passthrough(st.overlay_click_through)
         .with_taskbar(false);

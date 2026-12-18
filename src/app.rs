@@ -239,7 +239,7 @@ impl TaskApp {
             m && f
         }).map(|(i, _)| i).collect();
         let (col, desc) = (self.sort, self.sort_desc);
-        let procs = &self.snap.procs;
+        let procs = self.snap.procs.clone();
         idx.sort_by(|&a, &b| {
             let (a, b) = (&procs[a], &procs[b]);
             let o = match col {
@@ -348,7 +348,7 @@ impl TaskApp {
                                 else if highlight && p.is_new { ui.colored_label(pal.good, "новый"); }
                             });
                             let resp = row.response();
-                            if resp.clicked() { click = Some((p.pid, ui.input(|i| i.modifiers), resp.double_clicked())); }
+                            if resp.clicked() { click = Some((p.pid, ctx.input(|i| i.modifiers), resp.double_clicked())); }
                             resp.context_menu(|ui| { ctx_pid = Some(p.pid); self.context_menu(ui, p.pid); });
                         }
                     }

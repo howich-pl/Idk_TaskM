@@ -3,17 +3,19 @@ use std::collections::HashMap;
 use windows::core::{w, PCWSTR};
 use windows::Win32::System::Performance::*;
 
-pub struct Pdh { q: PDH_HQUERY, gpu: PDH_HCOUNTER, dr: PDH_HCOUNTER, dw: PDH_HCOUNTER, gpu_ok: bool }
+type PdhQuery = isize;
+type PdhCounter = isize;
+pub struct Pdh { q: PdhQuery, gpu: PdhCounter, dr: PdhCounter, dw: PdhCounter, gpu_ok: bool }
 
 impl Pdh {
     pub fn new() -> Self {
         unsafe {
-            let mut q = PDH_HQUERY::default();
-            let mut gpu = PDH_HCOUNTER::default(); let mut dr = gpu; let mut dw = gpu;
-            let ok = PdhOpenQueryW(PCWSTR::null(), 0, &mut q).0 == 0;
+            let mut q: PdhQuery = 0;
+            let mut gpu: PdhCounter = 0; let mut dr = gpu; let mut dw = gpu;
+            let ok = PdhOpenQueryW(PCWSTR::null(), 0, &mut q) == 0;
             let mut gpu_ok = false;
             if ok {
-                gpu_ok = PdhAddEnglishCounterW(q, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut gpu).0 == 0;
+                gpu_ok = PdhAddEnglishCounterW(q, w!("\\GPU Engine(*)\\Utilization Percentage"), 0, &mut gpu) == 0;
                 PdhAddEnglishCounterW(q, w!("\\PhysicalDisk(_Total)\\Disk Read Bytes/sec"), 0, &mut dr);
                 PdhAddEnglishCounterW(q, w!("\\PhysicalDisk(_Total)\\Disk Write Bytes/sec"), 0, &mut dw);
                 PdhCollectQueryData(q); // прайминг
@@ -26,13 +28,13 @@ impl Pdh {
         let mut per_pid: HashMap<u32, f32> = HashMap::new();
         let mut per_eng: HashMap<String, f32> = HashMap::new();
         unsafe {
-            if PdhCollectQueryData(self.q).0 != 0 { return (per_pid, per_eng, 0.0, 0.0); }
+            if PdhCollectQueryData(self.q) != 0 { return (per_pid, per_eng, 0.0, 0.0); }
             if self.gpu_ok {
                 let (mut size, mut count) = (0u32, 0u32);
                 let st = PdhGetFormattedCounterArrayW(self.gpu, PDH_FMT_DOUBLE, &mut size, &mut count, None);
-                if st.0 as u32 == 0x800007D2 && size > 0 {
+                if st == 0x800007D2 && size > 0 {
                     let mut buf = vec![0u8; size as usize];
-                    if PdhGetFormattedCounterArrayW(self.gpu, PDH_FMT_DOUBLE, &mut size, &mut count, Some(buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W)).0 == 0 {
+                    if PdhGetFormattedCounterArrayW(self.gpu, PDH_FMT_DOUBLE, &mut size, &mut count, Some(buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W)) == 0 {
                         let items = std::slice::from_raw_parts(buf.as_ptr() as *const PDH_FMT_COUNTERVALUE_ITEM_W, count as usize);
                         let mut pid_eng: HashMap<(u32, String), f32> = HashMap::new();
                         for it in items {
@@ -53,9 +55,9 @@ impl Pdh {
                     }
                 }
             }
-            let scalar = |c: PDH_HCOUNTER| -> f32 {
+            let scalar = |c: PdhCounter| -> f32 {
                 let mut val: PDH_FMT_COUNTERVALUE = std::mem::zeroed();
-                if PdhGetFormattedCounterValue(c, PDH_FMT_DOUBLE, None, &mut val).0 == 0 && val.CStatus <= 1 {
+                if PdhGetFormattedCounterValue(c, PDH_FMT_DOUBLE, None, &mut val) == 0 && val.CStatus <= 1 {
                     let v = val.Anonymous.doubleValue; if v.is_finite() && v > 0.0 { v as f32 } else { 0.0 }
                 } else { 0.0 }
             };
