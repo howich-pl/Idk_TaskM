@@ -15,7 +15,7 @@ pub fn graph(ui: &mut egui::Ui, w: f32, h: f32, data: &Hist, max: f32, color: eg
         }).collect();
         let mut fill = pts.clone();
         fill.push(egui::pos2(rect.right(), rect.bottom())); fill.push(egui::pos2(pts[0].x, rect.bottom()));
-        p.add(egui::epaint::PathShape { points: fill, closed: true, fill: color.gamma_multiply(0.18), stroke: egui::Stroke::NONE.into() });
+        p.add(egui::epaint::PathShape { points: fill, closed: true, fill: color.gamma_multiply(0.18), stroke: egui::epaint::PathStroke::NONE });
         p.add(egui::Shape::line(pts, egui::Stroke::new(1.6, color)));
     }
     p.rect_stroke(rect, 6.0, egui::Stroke::new(1.0, pal.grid));
@@ -26,7 +26,7 @@ fn stat(ui: &mut egui::Ui, pal: &Palette, k: &str, v: String) {
 }
 
 pub fn ui(app: &mut TaskApp, ui: &mut egui::Ui) {
-    let pal = app.pal; let s = app.snap.clone();
+    let pal = app.pal; let s = &app.snap;
     let mut pages: Vec<String> = vec!["ЦП".into(), "Память".into(), "GPU".into()];
     for d in &s.drives { pages.push(format!("Диск {} ({})", d.index, d.bus)); }
     pages.push("Сеть".into()); pages.push("🌡 Температуры".into());

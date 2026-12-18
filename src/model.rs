@@ -68,22 +68,58 @@ pub struct Settings {
     pub start_hidden: bool, pub close_to_bg: bool, pub always_on_top: bool,
     pub pause_on_ctrl: bool, pub highlight_spikes: bool,
     pub col_pid: bool, pub col_threads: bool, pub col_prio: bool,
+    pub custom_bg: [u8; 4], pub custom_panel: [u8; 4], pub custom_fg: [u8; 4],
+    pub custom_muted: [u8; 4], pub custom_good: [u8; 4], pub custom_warn: [u8; 4],
+    pub custom_bad: [u8; 4], pub custom_heat: [u8; 4], pub custom_grid: [u8; 4],
 }
 impl Default for Settings {
     fn default() -> Self {
         Self { theme: "Тёмная".into(), accent: [80, 160, 255, 255], scale: 1.0, interval_ms: 1000,
             hotkey: HotkeyCfg::default(), overlay: false, overlay_alpha: 200, overlay_click_through: false,
             fps_auto: true, start_hidden: false, close_to_bg: true, always_on_top: false,
-            pause_on_ctrl: true, highlight_spikes: true, col_pid: true, col_threads: false, col_prio: false }
+            pause_on_ctrl: true, highlight_spikes: true, col_pid: true, col_threads: false, col_prio: false,
+            custom_bg: [22, 25, 32, 255], custom_panel: [31, 35, 44, 255], custom_fg: [235, 238, 245, 255],
+            custom_muted: [145, 152, 166, 255], custom_good: [65, 195, 125, 255], custom_warn: [245, 175, 65, 255],
+            custom_bad: [240, 85, 90, 255], custom_heat: [245, 175, 65, 255], custom_grid: [48, 53, 65, 255] }
     }
 }
+pub fn log_line(message: &str) {
+    use std::io::Write;
+    let mut dir = std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into()));
+    dir.push("RtaskManazer");
+    dir.push("logs");
+    if std::fs::create_dir_all(&dir).is_err() { return; }
+    dir.push("app.log");
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir) {
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        let _ = writeln!(file, "[{}] {}", stamp, message.replace('\n', " "));
+    }
+}
+
 impl Settings {
     fn path() -> std::path::PathBuf {
         let mut p = std::path::PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into()));
-        p.push("RustTaskManager"); let _ = std::fs::create_dir_all(&p); p.push("config.json"); p
+        p.push("RtaskManazer");
+        let _ = std::fs::create_dir_all(&p);
+        let _ = std::fs::create_dir_all(p.join("logs"));
+        p.push("config.json");
+        p
     }
-    pub fn load() -> Self { std::fs::read_to_string(Self::path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default() }
-    pub fn save(&self) { if let Ok(s) = serde_json::to_string_pretty(self) { let _ = std::fs::write(Self::path(), s); } }
+    pub fn load() -> Self {
+        match std::fs::read_to_string(Self::path()) {
+            Ok(raw) => match serde_json::from_str(&raw) {
+                Ok(settings) => settings,
+                Err(err) => { log_line(&format!("Не удалось прочитать config.json: {}", err)); Self::default() }
+            },
+            Err(_) => Self::default(),
+        }
+    }
+    pub fn save(&self) {
+        match serde_json::to_string_pretty(self) {
+            Ok(raw) => if let Err(err) = std::fs::write(Self::path(), raw) { log_line(&format!("Не удалось сохранить config.json: {}", err)); },
+            Err(err) => log_line(&format!("Не удалось сериализовать настройки: {}", err)),
+        }
+    }
 }
 
 // ---------- Темы ----------
@@ -93,7 +129,7 @@ pub struct Palette {
     pub accent: Color32, pub good: Color32, pub warn: Color32, pub bad: Color32,
     pub sel: Color32, pub heat: Color32, pub grid: Color32,
 }
-pub const THEMES: &[&str] = &["Тёмная", "Чёрная (AMOLED)", "Светлая", "Фиолетовая", "Киберпанк"];
+pub const THEMES: &[&str] = &["Тёмная", "Чёрная (AMOLED)", "Светлая", "Фиолетовая", "Киберпанк", "Океан", "Изумрудная", "Своя"];
 
 pub fn palette(s: &Settings) -> Palette {
     let c = |r, g, b| Color32::from_rgb(r, g, b);
@@ -102,6 +138,9 @@ pub fn palette(s: &Settings) -> Palette {
         "Светлая" => Palette { dark: false, bg: c(246,247,250), panel: c(255,255,255), fg: c(25,28,35), muted: c(110,115,125), accent: c(30,110,230), good: c(20,160,90), warn: c(230,140,20), bad: c(220,50,50), sel: c(210,228,255), heat: c(255,200,90), grid: c(225,228,235) },
         "Фиолетовая" => Palette { dark: true, bg: c(22,16,34), panel: c(32,24,50), fg: c(235,228,250), muted: c(150,135,180), accent: c(178,120,255), good: c(90,220,150), warn: c(255,170,90), bad: c(255,90,110), sel: c(70,45,115), heat: c(200,130,255), grid: c(48,38,72) },
         "Киберпанк" => Palette { dark: true, bg: c(10,12,18), panel: c(16,20,30), fg: c(220,245,240), muted: c(110,140,140), accent: c(0,240,190), good: c(0,230,140), warn: c(255,200,40), bad: c(255,60,110), sel: c(15,55,50), heat: c(255,210,60), grid: c(24,32,44) },
+        "Океан" => Palette { dark: true, bg: c(12,24,38), panel: c(18,38,57), fg: c(226,241,250), muted: c(130,163,184), accent: c(55,185,235), good: c(65,205,155), warn: c(255,190,85), bad: c(255,100,115), sel: c(25,65,91), heat: c(255,190,85), grid: c(32,61,82) },
+        "Изумрудная" => Palette { dark: true, bg: c(15,27,25), panel: c(23,40,36), fg: c(230,245,237), muted: c(140,169,156), accent: c(70,205,150), good: c(75,215,145), warn: c(245,190,80), bad: c(245,95,95), sel: c(35,75,60), heat: c(245,190,80), grid: c(42,65,57) },
+        "Своя" => Palette { dark: s.custom_bg[0] < 128, bg: Color32::from_rgba_unmultiplied(s.custom_bg[0],s.custom_bg[1],s.custom_bg[2],s.custom_bg[3]), panel: Color32::from_rgba_unmultiplied(s.custom_panel[0],s.custom_panel[1],s.custom_panel[2],s.custom_panel[3]), fg: Color32::from_rgba_unmultiplied(s.custom_fg[0],s.custom_fg[1],s.custom_fg[2],s.custom_fg[3]), muted: Color32::from_rgba_unmultiplied(s.custom_muted[0],s.custom_muted[1],s.custom_muted[2],s.custom_muted[3]), accent: c(80,160,255), good: Color32::from_rgba_unmultiplied(s.custom_good[0],s.custom_good[1],s.custom_good[2],s.custom_good[3]), warn: Color32::from_rgba_unmultiplied(s.custom_warn[0],s.custom_warn[1],s.custom_warn[2],s.custom_warn[3]), bad: Color32::from_rgba_unmultiplied(s.custom_bad[0],s.custom_bad[1],s.custom_bad[2],s.custom_bad[3]), sel: c(45,60,90), heat: Color32::from_rgba_unmultiplied(s.custom_heat[0],s.custom_heat[1],s.custom_heat[2],s.custom_heat[3]), grid: Color32::from_rgba_unmultiplied(s.custom_grid[0],s.custom_grid[1],s.custom_grid[2],s.custom_grid[3]) },
         _ => Palette { dark: true, bg: c(24,26,32), panel: c(32,35,44), fg: c(232,235,242), muted: c(140,146,160), accent: c(80,160,255), good: c(70,200,120), warn: c(255,175,60), bad: c(255,85,85), sel: c(45,60,90), heat: c(255,190,80), grid: c(44,48,60) },
     };
     let a = s.accent;

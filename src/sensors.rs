@@ -71,8 +71,21 @@ pub fn sample_drives(drives: &mut [Drive]) {
                 std::ptr::copy_nonoverlapping(&ps as *const _ as *const u8, buf.as_mut_ptr().add(12), 40);
                 let mut r = 0u32;
                 if DeviceIoControl(d.h, IOCTL_STORAGE_QUERY_PROPERTY, Some(buf.as_ptr() as *const c_void), buf.len() as u32, Some(buf.as_mut_ptr() as *mut c_void), buf.len() as u32, Some(&mut r), None).is_ok() {
-                    let k = u16::from_le_bytes([buf[53], buf[54]]);
-                    d.info.temp = if k > 0 { Some(k as f32 - 273.15) } else { None };
+                    // Output is STORAGE_PROTOCOL_DATA_DESCRIPTOR: 8-byte descriptor
+                    // header followed by STORAGE_PROTOCOL_SPECIFIC_DATA. The
+                    // ProtocolDataOffset is relative to that protocol structure.
+                    let protocol_struct = 8usize;
+                    let offset_field = protocol_struct + 16;
+                    if r as usize >= offset_field + 4 {
+                        let data_offset = u32::from_le_bytes(buf[offset_field..offset_field + 4].try_into().unwrap()) as usize;
+                        let temp_at = protocol_struct.saturating_add(data_offset).saturating_add(1);
+                        if temp_at + 1 < r as usize && temp_at + 1 < buf.len() {
+                            let kelvin = u16::from_le_bytes([buf[temp_at], buf[temp_at + 1]]);
+                            if (200..=500).contains(&kelvin) {
+                                d.info.temp = Some(kelvin as f32 - 273.15);
+                            }
+                        }
+                    }
                 }
             }
             crate::model::push_hist(&mut d.info.hist_r, d.info.read / 1048576.0);
@@ -98,7 +111,7 @@ impl HwInfo {
         unsafe {
             let name = wide("Global\\HWiNFO_SENS_SM2");
             let h = OpenFileMappingW(0x0004, BOOL(0), PCWSTR(name.as_ptr()));
-            if h.0.is_null() { return None; }
+            if h.is_null() { return None; }
             let p = MapViewOfFile(h, 0x0004, 0, 0, 0) as *mut u8;
             if p.is_null() { let _ = CloseHandle(h); return None; }
             let hdr = &*(p as *const HwHeader);

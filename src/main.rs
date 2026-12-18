@@ -10,9 +10,15 @@ use windows::Win32::UI::WindowsAndMessaging::{SetForegroundWindow, ShowWindow, S
 pub const TITLE: &str = "Rust Task Manager";
 
 fn main() -> eframe::Result<()> {
+    std::panic::set_hook(Box::new(|info| model::log_line(&format!("panic: {}", info))));
+    model::log_line("Запуск Rust Task Manager");
+    let elevated_restart = std::env::args().any(|a| a == "--elevated-restart");
     unsafe {
+        // При UAC-перезапуске старый экземпляр ещё держит mutex.
+        // Новый экземпляр обязан продолжить запуск, иначе старый закроется,
+        // а повышенный процесс сразу завершится.
         let _m = CreateMutexW(None, false, w!("RTM_SingleInstance_v1"));
-        if GetLastError() == ERROR_ALREADY_EXISTS {
+        if GetLastError() == ERROR_ALREADY_EXISTS && !elevated_restart {
             if let Ok(h) = native::find_window(TITLE) {
                 if h != HWND(std::ptr::null_mut()) { let _ = ShowWindow(h, SW_RESTORE); let _ = SetForegroundWindow(h); }
             }

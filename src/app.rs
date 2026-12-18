@@ -37,7 +37,7 @@ impl TaskApp {
             applied_theme: String::new(), dirty_since: None, visible: true }
     }
     pub fn cmd(&self, c: Cmd) { let _ = self.h.cmd_tx.send(c); }
-    pub fn toast(&mut self, s: String) { self.toasts.push((s, Instant::now())); }
+    pub fn toast(&mut self, s: String) { crate::model::log_line(&s); self.toasts.push((s, Instant::now())); }
     pub fn mark_dirty(&mut self) { self.dirty_since = Some(Instant::now()); }
     pub fn settings(&self) -> Settings { self.st.lock().unwrap().clone() }
     pub fn update_settings(&mut self, f: impl FnOnce(&mut Settings)) { { let mut s = self.st.lock().unwrap(); f(&mut s); } self.mark_dirty(); }
@@ -67,6 +67,15 @@ impl TaskApp {
             ["csrss.exe", "wininit.exe", "services.exe", "lsass.exe", "smss.exe", "winlogon.exe"].contains(&p.name.to_lowercase().as_str()));
         if tree || critical { self.dialog = Dialog::ConfirmKill(pids, tree); }
         else { self.cmd(Cmd::Kill(pids)); }
+    }
+
+    fn restart_elevated(&mut self, ctx: &egui::Context) {
+        if native::restart_as_admin() {
+            self.cmd(Cmd::Quit);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        } else {
+            self.toast("Не удалось запустить повышенный экземпляр. Возможно, запрос UAC был отменён.".into());
+        }
     }
 
     fn freeze_selected(&mut self) {
@@ -134,7 +143,7 @@ impl TaskApp {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("Файл", |ui| {
                     if ui.button("▶  Выполнить новую задачу…").clicked() { self.dialog = Dialog::Run; ui.close_menu(); }
-                    if ui.add_enabled(!self.snap.is_admin, egui::Button::new("🛡  Перезапустить от администратора")).clicked() { native::restart_as_admin(); self.cmd(Cmd::Quit); ctx.send_viewport_cmd(egui::ViewportCommand::Close); ui.close_menu(); }
+                    if ui.add_enabled(!self.snap.is_admin, egui::Button::new("🛡  Перезапустить от администратора")).clicked() { self.restart_elevated(ctx); ui.close_menu(); }
                     ui.separator();
                     if ui.button("⬇  Свернуть в фон (хоткей вернёт)").clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false)); self.visible = false; ui.close_menu(); }
                     if ui.button("✖  Выход").clicked() { self.cmd(Cmd::Quit); ctx.send_viewport_cmd(egui::ViewportCommand::Close); ui.close_menu(); }
@@ -174,7 +183,6 @@ impl TaskApp {
                 ui.menu_button("Справка", |ui| {
                     if ui.button("ℹ  О программе").clicked() { self.dialog = Dialog::About; ui.close_menu(); }
                     if ui.button("⬇  PresentMon (для FPS)").clicked() { native::open_url("https://github.com/GameTechDev/PresentMon/releases"); ui.close_menu(); }
-                    if ui.button("⬇  HWiNFO64 (датчики CPU/платы)").clicked() { native::open_url("https://www.hwinfo.com/download/"); ui.close_menu(); }
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if !self.snap.is_admin { ui.colored_label(self.pal.warn, "🛡 не админ — часть датчиков недоступна"); }
@@ -231,8 +239,7 @@ impl TaskApp {
             m && f
         }).map(|(i, _)| i).collect();
         let (col, desc) = (self.sort, self.sort_desc);
-        let procs = self.snap.procs.clone();
-        let mem_total = self.snap.mem_total;
+        let procs = &self.snap.procs;
         idx.sort_by(|&a, &b| {
             let (a, b) = (&procs[a], &procs[b]);
             let o = match col {
@@ -247,21 +254,19 @@ impl TaskApp {
             };
             if desc { o.reverse() } else { o }
         });
-        let mut rows: Vec<Row> = Vec::new(); let mut order_local: Vec<u32> = Vec::new();
+        let mut rows: Vec<Row> = Vec::new(); self.order.clear();
         for (title, pred) in [("Приложения", 0), ("Фоновые процессы", 1), ("Процессы Windows", 2)] {
             let group: Vec<usize> = idx.iter().copied().filter(|&i| { let p = &procs[i]; match pred { 0 => p.is_app, 1 => !p.is_app && !p.is_windows, _ => p.is_windows } }).collect();
             if !group.is_empty() {
                 rows.push(Row::Group(title, group.len()));
-                for i in group { order_local.push(procs[i].pid); rows.push(Row::Proc(i)); }
+                for i in group { self.order.push(procs[i].pid); rows.push(Row::Proc(i)); }
             }
         }
-        self.order = order_local;
         let st = self.settings();
         let mut click: Option<(u32, egui::Modifiers, bool)> = None;
         let mut ctx_pid: Option<u32> = None;
         let mut new_sort: Option<SortCol> = None;
         let highlight = st.highlight_spikes;
-        let input_modifiers = ui.input(|i| i.modifiers);
         let sel = self.sel.clone(); let search = self.search.clone();
         TableBuilder::new(ui).striped(false).sense(egui::Sense::click())
             .column(Column::remainder().at_least(230.0).resizable(true))
@@ -304,7 +309,13 @@ impl TaskApp {
                             let cellbg = |ui: &mut egui::Ui| { if let Some(c) = bg { ui.painter().rect_filled(ui.max_rect(), 0.0, c); } };
                             let heat = |ui: &mut egui::Ui, v: f32, max: f32, text: String| {
                                 cellbg(ui);
-                                if !is_sel && v > 0.0 { let a = (v / max).clamp(0.0, 1.0); ui.painter().rect_filled(ui.max_rect(), 0.0, pal.heat.gamma_multiply(a * 0.45)); }
+                                if !is_sel && v > 0.0 {
+                                    let t = (v / max.max(1.0)).clamp(0.0, 1.0);
+                                    let (from, to, k) = if t < 0.5 { (pal.good, pal.warn, t * 2.0) } else { (pal.warn, pal.bad, (t - 0.5) * 2.0) };
+                                    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+                                    let tint = Color32::from_rgb(mix(from.r(), to.r()), mix(from.g(), to.g()), mix(from.b(), to.b()));
+                                    ui.painter().rect_filled(ui.max_rect(), 0.0, tint.gamma_multiply(0.28 + t * 0.22));
+                                }
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.add_space(6.0); ui.label(RichText::new(text).size(12.5)); });
                             };
                             row.col(|ui| {
@@ -325,7 +336,7 @@ impl TaskApp {
                             });
                             row.col(|ui| { cellbg(ui); if st.col_pid { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.add_space(6.0); ui.label(RichText::new(p.pid.to_string()).size(12.0).color(pal.muted)); }); } });
                             row.col(|ui| heat(ui, p.cpu, 100.0, format!("{:.1}%", p.cpu)));
-                            row.col(|ui| heat(ui, p.mem as f32, (mem_total as f32 * 0.25).max(1.0), format!("{:.1} МБ", p.mem as f32 / 1048576.0)));
+                            row.col(|ui| heat(ui, p.mem as f32, (self.snap.mem_total as f32 * 0.25).max(1.0), format!("{:.1} МБ", p.mem as f32 / 1048576.0)));
                             row.col(|ui| heat(ui, p.disk, 50.0 * 1048576.0, fmt_rate(p.disk)));
                             row.col(|ui| heat(ui, p.gpu, 100.0, format!("{:.0}%", p.gpu)));
                             row.col(|ui| { cellbg(ui); if st.col_threads { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.add_space(6.0); ui.label(RichText::new(p.threads.to_string()).size(12.0)); }); } });
@@ -337,7 +348,7 @@ impl TaskApp {
                                 else if highlight && p.is_new { ui.colored_label(pal.good, "новый"); }
                             });
                             let resp = row.response();
-                            if resp.clicked() { click = Some((p.pid, input_modifiers, resp.double_clicked())); }
+                            if resp.clicked() { click = Some((p.pid, ui.input(|i| i.modifiers), resp.double_clicked())); }
                             resp.context_menu(|ui| { ctx_pid = Some(p.pid); self.context_menu(ui, p.pid); });
                         }
                     }
@@ -461,6 +472,22 @@ impl TaskApp {
                     ui.label("Масштаб:");
                     if ui.add(egui::Slider::new(&mut s.scale, 0.8..=1.5)).changed() { changed = true; }
                 });
+                if s.theme == "Своя" {
+                    ui.separator();
+                    ui.label(RichText::new("Редактор собственной темы").strong().color(pal.accent));
+                    for (label, value) in [
+                        ("Фон окна", &mut s.custom_bg), ("Панели", &mut s.custom_panel),
+                        ("Текст", &mut s.custom_fg), ("Вторичный текст", &mut s.custom_muted),
+                        ("Хорошая нагрузка", &mut s.custom_good), ("Средняя нагрузка", &mut s.custom_warn),
+                        ("Высокая нагрузка", &mut s.custom_bad), ("Сетка", &mut s.custom_grid),
+                    ] {
+                        let mut color = Color32::from_rgba_unmultiplied(value[0], value[1], value[2], value[3]);
+                        ui.horizontal(|ui| {
+                            ui.label(label);
+                            if ui.color_edit_button_srgba(&mut color).changed() { *value = color.to_array(); changed = true; }
+                        });
+                    }
+                }
             });
             section(ui, "⌨ Горячая клавиша вызова (оверлей: Ctrl+Alt+O)", &mut |ui| {
                 ui.horizontal(|ui| {
@@ -490,7 +517,7 @@ impl TaskApp {
                     ui.label("Интервал обновления:");
                     if ui.add(egui::Slider::new(&mut s.interval_ms, 500..=2000).suffix(" мс")).changed() { changed = true; self.cmd(Cmd::Interval(s.interval_ms)); }
                 });
-                if ui.button("🛡 Перезапустить от администратора (NVMe-температуры, FPS)").clicked() { native::restart_as_admin(); }
+                if ui.button("🛡 Перезапустить от администратора").clicked() { self.restart_elevated(ctx); }
             });
             ui.add_space(12.0);
         });
@@ -593,9 +620,9 @@ impl TaskApp {
                 let mut open = true;
                 egui::Window::new("О программе").open(&mut open).collapsible(false).show(ctx, |ui| {
                     ui.heading("Rust Task Manager 1.0");
-                    ui.label("Rust + egui + Win32. Данные: Toolhelp/PDH/NVML/NVMe SMART/HWiNFO.");
+                    ui.label("Rust + egui + Win32. Данные: Toolhelp/PDH/NVML и встроенный NVMe SMART.");
                     ui.label(RichText::new("Хоткеи: Ctrl+Alt+M — показать/скрыть · Ctrl+Alt+O — оверлей\nCtrl (удерж.) — пауза · Del — снять задачу · Ctrl+F — поиск\nShift/Ctrl+клик — множественное выделение").size(12.0).color(pal.muted));
-                    ui.label(RichText::new("FPS — PresentMon (рядом с exe). Температуры CPU/платы — HWiNFO64 Shared Memory.").size(12.0).color(pal.muted));
+                    ui.label(RichText::new("Настройки и журналы: %APPDATA%\RtaskManazer. Внешний HWiNFO для работы программы не требуется; доступность отдельных датчиков зависит от драйвера и прошивки.".into()).size(12.0).color(pal.muted));
                 });
                 if open { self.dialog = Dialog::About; }
             }

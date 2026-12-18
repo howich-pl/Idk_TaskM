@@ -154,10 +154,12 @@ fn run(cmd_rx: std::sync::mpsc::Receiver<Cmd>, snap_tx: std::sync::mpsc::Sender<
 
         let _ = snap_tx.send(s.clone());
         let sleep = Duration::from_millis(interval).saturating_sub(tick_start.elapsed());
-        // Не извлекаем команду из канала во время ожидания: иначе она
-        // будет потеряна. Команды обрабатываются в начале следующего тика.
         if !sleep.is_zero() {
-            std::thread::sleep(sleep);
+            match cmd_rx.recv_timeout(sleep) {
+                Ok(Cmd::Quit) => { crate::sensors::close_drives(&mut drives); return; }
+                Ok(_) => {} // остальные обработаются в начале цикла
+                Err(_) => {}
+            }
         }
     }
 }
